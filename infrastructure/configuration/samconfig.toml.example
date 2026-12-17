@@ -1,0 +1,26 @@
+# Example only. `sam deploy --guided` writes the real samconfig.toml (git-ignored below).
+# Contains no secrets: only names and non-sensitive parameter values.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "secretsanta-sorted"
+
+[default.build.parameters]
+cached = false
+
+[default.deploy.parameters]
+region = "REPLACE_WITH_YOUR_REGION"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = [
+  "AllowedOrigin=http://localhost:3000",
+  "StageName=prod",
+  "TableReadCapacity=20",
+  "TableWriteCapacity=20",
+  "ApiThrottleRate=20",
+  "ApiThrottleBurst=40",
+  "LogRetentionDays=7",
+  "BudgetEmail=",
+  "BudgetLimitUsd=1",
+]

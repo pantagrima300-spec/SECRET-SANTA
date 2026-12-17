@@ -1,0 +1,256 @@
+@import 'tailwindcss';
+
+/* ---------- Design tokens ---------- */
+/* Theme A: Cozy Midnight (default) */
+:root,
+:root[data-theme='midnight'] {
+  --bg: #0b1215;
+  --bg-2: #101b20;
+  --fg: #f6efe4;
+  --muted: #a9b4b3;
+  --gold: #f5c542;
+  --coral: #ff4d6d;
+  --mint: #38f2af;
+  --on-accent: #0b1215;
+  --card-bg: rgba(255, 255, 255, 0.055);
+  --card-border: 1px solid rgba(255, 255, 255, 0.12);
+  --card-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+  --btn-shadow: 0 0 22px color-mix(in srgb, var(--gold) 38%, transparent);
+  --radius: 1.1rem;
+  --font-display: var(--font-syne), system-ui, sans-serif;
+  --danger-line: #ff4d6d;
+  --glow: 0 0 18px color-mix(in srgb, var(--mint) 55%, transparent);
+  color-scheme: dark;
+}
+
+/* Theme B: Candy Cane Pop */
+:root[data-theme='candy'] {
+  --bg: #fff8f3;
+  --bg-2: #ffeede;
+  --fg: #1a1a1a;
+  --muted: #4d4a47;
+  --gold: #ffc21a;
+  --coral: #ff3d5e;
+  --mint: #12c98a;
+  --on-accent: #1a1a1a;
+  --card-bg: #ffffff;
+  --card-border: 2px solid #1a1a1a;
+  --card-shadow: 4px 4px 0 #1a1a1a;
+  --btn-shadow: 4px 4px 0 #1a1a1a;
+  --radius: 0.9rem;
+  --font-display: var(--font-fredoka), system-ui, sans-serif;
+  --danger-line: #e0123a;
+  --glow: none;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg2: var(--bg-2);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-gold: var(--gold);
+  --color-coral: var(--coral);
+  --color-mint: var(--mint);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-dm), system-ui, sans-serif;
+}
+
+html {
+  background: var(--bg);
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-dm), system-ui, sans-serif;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+:root[data-theme='midnight'] body {
+  background:
+    radial-gradient(60rem 30rem at 15% -5%, color-mix(in srgb, var(--coral) 16%, transparent), transparent 60%),
+    radial-gradient(50rem 28rem at 95% 5%, color-mix(in srgb, var(--mint) 12%, transparent), transparent 60%),
+    var(--bg);
+}
+:root[data-theme='candy'] body {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(26, 26, 26, 0.09) 1.5px, transparent 0) 0 0 / 22px 22px,
+    var(--bg);
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* ---------- Components ---------- */
+.card {
+  background: var(--card-bg);
+  border: var(--card-border);
+  box-shadow: var(--card-shadow);
+  border-radius: var(--radius);
+}
+:root[data-theme='midnight'] .card {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.65rem 1.1rem;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.1;
+  cursor: pointer;
+  border: var(--card-border);
+  background: var(--card-bg);
+  color: var(--fg);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s;
+  min-height: 2.75rem;
+}
+.btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--gold);
+  color: var(--on-accent);
+  box-shadow: var(--btn-shadow);
+  border-color: transparent;
+}
+:root[data-theme='candy'] .btn-primary {
+  border: 2px solid #1a1a1a;
+}
+:root[data-theme='candy'] .btn:hover:not(:disabled) {
+  box-shadow: 6px 6px 0 #1a1a1a;
+}
+.btn-coral {
+  background: var(--coral);
+  color: #fff;
+  border-color: transparent;
+}
+:root[data-theme='candy'] .btn-coral {
+  border: 2px solid #1a1a1a;
+}
+.btn-mint {
+  background: var(--mint);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+:root[data-theme='candy'] .btn-mint {
+  border: 2px solid #1a1a1a;
+}
+.btn-sm {
+  padding: 0.4rem 0.8rem;
+  min-height: 2.25rem;
+  font-size: 0.85rem;
+}
+
+.field {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
+  color: var(--fg);
+  font: inherit;
+  min-height: 2.75rem;
+}
+:root[data-theme='candy'] .field {
+  background: #fff;
+  border: 2px solid #1a1a1a;
+}
+.field:focus-visible,
+.btn:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--mint);
+  outline-offset: 2px;
+}
+:root[data-theme='candy'] .field:focus-visible,
+:root[data-theme='candy'] button:focus-visible,
+:root[data-theme='candy'] a:focus-visible {
+  outline-color: var(--coral);
+}
+label.lbl {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 0.3rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  border: 1px solid color-mix(in srgb, var(--fg) 25%, transparent);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+:root[data-theme='candy'] .chip {
+  border: 2px solid #1a1a1a;
+  background: #fff;
+}
+.chip[aria-pressed='true'],
+.chip.on {
+  background: var(--mint);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+:root[data-theme='candy'] .chip[aria-pressed='true'],
+:root[data-theme='candy'] .chip.on {
+  border: 2px solid #1a1a1a;
+}
+
+/* Exclusion graph */
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.excl-line {
+  stroke: var(--danger-line);
+  stroke-dasharray: 7 5;
+  animation: dash-flow 1.2s linear infinite;
+}
+
+/* Reduced motion: users who ask for it get no continuous animation. */
+@media (prefers-reduced-motion: reduce) {
+  .excl-line {
+    animation: none;
+  }
+  .btn {
+    transition: none;
+  }
+}
+:root[data-motion='reduced'] .excl-line {
+  animation: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

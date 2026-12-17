@@ -1,0 +1,674 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  SecretSanta, Sorted: API Gateway (REST) + Lambda + DynamoDB.
+  Designed to stay inside AWS Free Tier / Always Free allowances at demo scale. See docs/DEPLOYMENT.md.
+  Nothing here is deployed until you run `sam deploy` yourself.
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Exact origin of the frontend (scheme://host[:port], no trailing slash) allowed by CORS. Do not use *.
+    AllowedPattern: '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'
+    ConstraintDescription: Must look like https://app.example.com (no path, no trailing slash, no wildcard).
+  StageName:
+    Type: String
+    Default: prod
+    AllowedPattern: '^[a-zA-Z0-9_]{1,32}$'
+  TableReadCapacity:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    MaxValue: 25
+    Description: Provisioned RCUs. DynamoDB's Always Free allowance is 25 RCU and 25 WCU in total; keep both at or below 25.
+  TableWriteCapacity:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    MaxValue: 25
+    Description: Provisioned WCUs (see above). Transactional writes cost 2 WCU per item.
+  ApiThrottleRate:
+    Type: Number
+    Default: 20
+    Description: Steady-state requests per second allowed on the whole stage (hard backstop in front of the app-level rate limits).
+  ApiThrottleBurst:
+    Type: Number
+    Default: 40
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+  BudgetEmail:
+    Type: String
+    Default: ''
+    Description: Optional. If set, creates an AWS Budget (cost alert, no actions) that emails this address. Leave empty to skip.
+  BudgetLimitUsd:
+    Type: Number
+    Default: 1
+    MinValue: 1
+
+Conditions:
+  CreateBudget: !Not [!Equals [!Ref BudgetEmail, '']]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    LoggingConfig:
+      LogFormat: JSON
+      LogGroup: !Ref ApiLogGroup
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+
+Resources:
+  # ---------------------------------------------------------------- data
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete          # demo project: `sam delete` removes the data. Change to Retain for real use.
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PROVISIONED      # provisioned capacity is what the Always Free allowance covers
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref TableReadCapacity
+        WriteCapacityUnits: !Ref TableWriteCapacity
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl           # rate-limit counters expire automatically
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false   # PITR is billed; enable deliberately if you need it
+
+  # One shared, expiring log group. Lambda's default per-function groups never expire.
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- API
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref StageName
+      EndpointConfiguration:
+        Type: REGIONAL
+      TracingEnabled: false
+      # No AccessLogSetting on purpose: reveal tokens are part of the URL path and must not be logged.
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingRateLimit: !Ref ApiThrottleRate
+          ThrottlingBurstLimit: !Ref ApiThrottleBurst
+          MetricsEnabled: false
+          DataTraceEnabled: false     # would log request/response bodies
+          LoggingLevel: 'OFF'
+      Cors:
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowMethods: "'GET,POST,PUT,PATCH,DELETE,OPTIONS'"
+        MaxAge: "'600'"
+      GatewayResponses:             # so errors raised by API Gateway itself (e.g. 429 throttling) still carry CORS headers
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+
+  # ---------------------------------------------------------------- functions (one per route)
+  # Each function bundles only its own handler with esbuild and gets only the DynamoDB actions it needs.
+  CreateRoomFunction:
+    Type: AWS::Serverless::Function
+    # Creates a room (transactional Put) and counts the caller in the rate limiter (UpdateItem).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/createRoom.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: createRoom.handler
+      Description: 'POST /rooms'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms
+            Method: post
+
+  GetRoomFunction:
+    Type: AWS::Serverless::Function
+    # Read-only: loads the room (Query).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/getRoom.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: getRoom.handler
+      Description: 'GET /rooms/{id}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}
+            Method: get
+
+  UpdateRoomFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/updateRoom.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: updateRoom.handler
+      Description: 'PATCH /rooms/{id}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}
+            Method: patch
+
+  AddParticipantFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/addParticipant.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: addParticipant.handler
+      Description: 'POST /rooms/{id}/participants'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/participants
+            Method: post
+
+  UpdateParticipantFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/updateParticipant.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: updateParticipant.handler
+      Description: 'PATCH /rooms/{id}/participants/{uid}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/participants/{uid}
+            Method: patch
+
+  RemoveParticipantFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/removeParticipant.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: removeParticipant.handler
+      Description: 'DELETE /rooms/{id}/participants/{uid}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/participants/{uid}
+            Method: delete
+
+  RevealTokenFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/revealToken.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: revealToken.handler
+      Description: 'POST /rooms/{id}/participants/{uid}/reveal-token'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/participants/{uid}/reveal-token
+            Method: post
+
+  AddExclusionFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/addExclusion.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: addExclusion.handler
+      Description: 'POST /rooms/{id}/exclusions'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/exclusions
+            Method: post
+
+  RemoveExclusionFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/removeExclusion.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: removeExclusion.handler
+      Description: 'DELETE /rooms/{id}/exclusions/{rid}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/exclusions/{rid}
+            Method: delete
+
+  ValidateFunction:
+    Type: AWS::Serverless::Function
+    # Read-only: loads the room (Query).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/validate.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: validate.handler
+      Description: 'GET /rooms/{id}/validate'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/validate
+            Method: get
+
+  DrawFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/draw.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: draw.handler
+      Description: 'POST /rooms/{id}/draw'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/draw
+            Method: post
+
+  LockFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/lock.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: lock.handler
+      Description: 'POST /rooms/{id}/lock'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/lock
+            Method: post
+
+  DropoutFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/dropout.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: dropout.handler
+      Description: 'POST /rooms/{id}/dropout'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/dropout
+            Method: post
+
+  CompleteFunction:
+    Type: AWS::Serverless::Function
+    # Organiser write: loads the room and commits one transaction (Put/Delete items).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/complete.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: complete.handler
+      Description: 'POST /rooms/{id}/complete'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /rooms/{id}/complete
+            Method: post
+
+  GetRevealFunction:
+    Type: AWS::Serverless::Function
+    # Public: token lookup (GetItem), room load (Query), rate-limit counter (UpdateItem). No write to room data.
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/getReveal.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: getReveal.handler
+      Description: 'GET /reveal/{token}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /reveal/{token}
+            Method: get
+
+  UpdateWishlistFunction:
+    Type: AWS::Serverless::Function
+    # Public: as reveal, plus a transaction that checks the room version and writes one participant item.
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints:
+          - src/handlers/updateWishlist.ts
+    Properties:
+      CodeUri: ../backend/
+      Handler: updateWishlist.handler
+      Description: 'PUT /reveal/{token}/wishlist'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:PutItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt Table.Arn
+      Events:
+        Http:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /reveal/{token}/wishlist
+            Method: put
+
+  # ---------------------------------------------------------------- optional cost alert
+  CostBudget:
+    Type: AWS::Budgets::Budget
+    Condition: CreateBudget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref BudgetEmail }
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref BudgetEmail }
+
+Outputs:
+  ApiUrl:
+    Description: Base URL for the frontend (NEXT_PUBLIC_API_URL).
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/${StageName}'
+  TableName:
+    Value: !Ref Table
+  LogGroupName:
+    Value: !Ref ApiLogGroup
