@@ -8,13 +8,14 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import { baseHeaders } from '../api/http';
 import { MemoryRateLimiter, type RateLimiter } from '../api/rateLimit';
 import { dispatch, type ApiDeps } from '../api/routes';
-import { DynamoRepository } from '../database/dynamoRepository';
+import { DynamoRepository, type DocClient } from '../database/dynamoRepository';
 import { SantaCore } from '../services/core';
 import { FakeDynamo } from './fakeDynamo';
+import { ensureTable, localDocClient } from './localDynamo';
 
-export function createDevDeps(allowedOrigin: string, limiter?: RateLimiter): ApiDeps {
+export function createDevDeps(allowedOrigin: string, limiter?: RateLimiter, db: DocClient = new FakeDynamo(), table = 'dev-table'): ApiDeps {
   return {
-    core: new SantaCore(new DynamoRepository(new FakeDynamo(), 'dev-table')),
+    core: new SantaCore(new DynamoRepository(db, table)),
     limiter: limiter ?? new MemoryRateLimiter(),
     allowedOrigin,
     log: (m) => console.error(m),
@@ -61,7 +62,19 @@ export function createServer(deps: ApiDeps): Server {
 if (process.argv[1] && /server\.(c|m)?js$/.test(process.argv[1])) {
   const port = Number(process.env['PORT'] ?? 4000);
   const origin = process.env['ALLOWED_ORIGIN'] ?? 'http://localhost:3000';
-  createServer(createDevDeps(origin)).listen(port, () => {
-    console.log(`Local API (in-memory DynamoDB EMULATOR, not AWS) on http://localhost:${port}  CORS origin: ${origin}`);
-  });
+  const endpoint = process.env['DYNAMODB_ENDPOINT'];
+  void (async () => {
+    let deps: ApiDeps;
+    let backend: string;
+    if (endpoint) {
+      const db = localDocClient(endpoint);
+      await ensureTable(db, 'secretsanta-local');
+      deps = createDevDeps(origin, undefined, db, 'secretsanta-local');
+      backend = `DynamoDB Local at ${endpoint} (local engine, not AWS)`;
+    } else {
+      deps = createDevDeps(origin);
+      backend = 'in-memory DynamoDB EMULATOR (not AWS; data lost on restart)';
+    }
+    createServer(deps).listen(port, () => console.log(`Local API on http://localhost:${port}  storage: ${backend}  CORS origin: ${origin}`));
+  })();
 }

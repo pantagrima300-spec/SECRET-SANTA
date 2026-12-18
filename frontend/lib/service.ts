@@ -22,12 +22,12 @@ export function getService(): SantaService {
   return instance;
 }
 
-export type EnvLabel = 'LOCAL DEMO' | 'LOCAL API (EMULATED)' | 'LIVE AWS';
+export type EnvLabel = 'LOCAL DEMO' | 'LOCAL API' | 'LIVE AWS';
 export type EnvStatus = { mode: 'local' | 'emulator' | 'aws'; label: EnvLabel; detail: string };
 
 export function getEnvStatus(): EnvStatus {
   if (!API_URL) return { mode: 'local', label: 'LOCAL DEMO', detail: 'Data lives in this browser only. No network calls are made.' };
   if (API_KIND === 'emulator')
-    return { mode: 'emulator', label: 'LOCAL API (EMULATED)', detail: 'Talking to the local dev API. DynamoDB is an in-memory emulator, not AWS.' };
+    return { mode: 'emulator', label: 'LOCAL API', detail: 'Talking to the local dev API. Storage is an in-memory emulator or DynamoDB Local, not AWS.' };
   return { mode: 'aws', label: 'LIVE AWS', detail: 'Connected to the configured API endpoint.' };
 }

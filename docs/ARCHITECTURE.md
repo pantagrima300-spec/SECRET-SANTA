@@ -36,7 +36,7 @@ SantaCore  ->  algorithms/ (feasibility, solver, validator, repair)
 | Provisioned DynamoDB 20/20 | Within the Free Tier allowance found on 2026-12-17; on-demand did not appear covered. | Large locks may throttle (unmeasured). |
 | No API Gateway access logs | Tokens are in URL paths and would be logged. | Less observability; Lambda logs contain only route and error class. |
 | Rate limiter fails open | A counter outage should not take the app down. | Abuse protection degrades; stage throttling is the backstop. |
-| Dedicated mode label in UI | LOCAL DEMO, LOCAL API (EMULATED) and LIVE AWS are never confused. | None. |
+| Dedicated mode label in UI | LOCAL DEMO, LOCAL API and LIVE AWS are never confused. | None. |
 
 ## Failure modes worth knowing
 - Infeasible constraints: the draw returns 422 with the blocking participants (Hall witness), not a retry loop.

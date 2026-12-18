@@ -11,7 +11,7 @@ export function EnvBadge({ compact = false }: { compact?: boolean }) {
   const [env, setEnv] = useState<EnvStatus | null>(null);
   useEffect(() => setEnv(getEnvStatus()), []);
   if (!env) return null;
-  const colour = env.mode === 'aws' ? 'var(--mint)' : env.mode === 'emulator' ? 'var(--coral)' : 'var(--gold)';
+  const colour = env.mode === 'aws' ? 'var(--mint-ink)' : env.mode === 'emulator' ? 'var(--coral-ink)' : 'var(--gold-ink)';
   return (
     <span
       title={env.detail}
@@ -29,7 +29,7 @@ export function EnvBadge({ compact = false }: { compact?: boolean }) {
 export function Controls() {
   const { theme, setTheme, snow, setSnow, reduceMotion, setReduceMotion, motionOff } = useSettings();
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1.5">
       <button
         className="btn btn-sm"
         onClick={() => setSnow(!snow)}
@@ -63,8 +63,8 @@ export function Controls() {
 export function Nav() {
   return (
     <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4">
-      <Link href="/" className="flex items-center gap-2 font-display text-lg font-extrabold">
-        <span className="grid h-9 w-9 place-items-center rounded-xl bg-coral text-white">
+      <Link href="/" className="flex min-w-0 items-center gap-2 font-display text-[15px] font-extrabold sm:text-lg">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-coral text-white">
           <Gift size={20} />
         </span>
         <span>

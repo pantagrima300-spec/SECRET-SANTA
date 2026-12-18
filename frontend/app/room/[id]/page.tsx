@@ -225,7 +225,7 @@ export default function Studio({ params }: { params: Promise<{ id: string }> }) 
           </div>
           <ol className="mt-5 flex flex-wrap gap-2" aria-label="Room status">
             {STATUSES.map((s, i) => (
-              <li key={s} aria-current={s === room.status ? 'step' : undefined} className={`chip ${s === room.status ? 'on' : ''}`} style={i > stepIdx ? { opacity: 0.5 } : undefined}>
+              <li key={s} aria-current={s === room.status ? 'step' : undefined} className={`chip ${s === room.status ? 'on' : ''}`} style={i > stepIdx ? { opacity: 0.7 } : undefined}>
                 {s}
               </li>
             ))}
@@ -270,7 +270,7 @@ export default function Studio({ params }: { params: Promise<{ id: string }> }) 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold">{p.name}</span>
-                          <span className="chip" style={{ color: p.status === 'active' ? 'var(--mint)' : 'var(--coral)' }}>{p.status}</span>
+                          <span className="chip" style={{ color: p.status === 'active' ? 'var(--mint-ink)' : 'var(--coral-ink)' }}>{p.status}</span>
                           {p.tags.map((t) => <span key={t} className="chip">#{t}</span>)}
                         </div>
                         <p className="mt-1 text-sm text-muted">

@@ -11,6 +11,9 @@
   --gold: #f5c542;
   --coral: #ff4d6d;
   --mint: #38f2af;
+  --gold-ink: var(--gold);
+  --coral-ink: var(--coral);
+  --mint-ink: var(--mint);
   --on-accent: #0b1215;
   --card-bg: rgba(255, 255, 255, 0.055);
   --card-border: 1px solid rgba(255, 255, 255, 0.12);
@@ -32,6 +35,9 @@
   --gold: #ffc21a;
   --coral: #ff3d5e;
   --mint: #12c98a;
+  --gold-ink: #7a5200;
+  --coral-ink: #c8102e;
+  --mint-ink: #0a6b4b;
   --on-accent: #1a1a1a;
   --card-bg: #ffffff;
   --card-border: 2px solid #1a1a1a;
@@ -254,3 +260,8 @@ label.lbl {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Light theme: the bright accents are fine as fills but fail contrast as text on white, so text uses darker inks. */
+:root[data-theme='candy'] .text-gold { color: var(--gold-ink); }
+:root[data-theme='candy'] .text-coral { color: var(--coral-ink); }
+:root[data-theme='candy'] .text-mint { color: var(--mint-ink); }

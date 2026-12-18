@@ -6,13 +6,18 @@ import { HttpSantaService } from '../src/services/httpService';
 import { LocalSantaService, MemoryStore, sha256Hex } from '../src/services/localService';
 import { ServiceError, type SantaService } from '../src/types/domain';
 import { FakeDynamo } from '../src/dev/fakeDynamo';
+import { dumpTable, ensureTable, isReachable, localDocClient } from '../src/dev/localDynamo';
+
+// Optional: set DYNAMODB_ENDPOINT (e.g. http://localhost:8000) to also run the suite on DynamoDB Local.
+const DDB_ENDPOINT = process.env['DYNAMODB_ENDPOINT'];
+const ddbUp = DDB_ENDPOINT ? await isReachable(DDB_ENDPOINT) : false;
 
 interface Backend {
   svc: SantaService;
   /** Raw persisted data as one string, to assert on what is (not) stored. */
-  dump: () => string;
+  dump: () => string | Promise<string>;
 }
-const backends: [string, () => Backend][] = [
+const backends: [string, () => Backend | Promise<Backend>][] = [
   [
     'local (localStorage repository)',
     () => {
@@ -43,16 +48,29 @@ const backends: [string, () => Backend][] = [
       return { svc: new HttpSantaService('http://api.test/prod'.replace('/prod', ''), fetchImpl), dump: () => db.dump() };
     },
   ],
+  ...(ddbUp
+    ? ([
+        [
+          'DynamoDB Local (real DynamoDB engine, not AWS)',
+          async () => {
+            const db = localDocClient(DDB_ENDPOINT!);
+            const table = `t-${Math.random().toString(36).slice(2)}`;
+            await ensureTable(db, table);
+            return { svc: new SantaCore(new DynamoRepository(db, table)), dump: () => dumpTable(db, table) };
+          },
+        ],
+      ] as [string, () => Promise<Backend>][])
+    : []),
 ];
 
 let svc: SantaService;
-let dump: () => string;
+let dump: () => string | Promise<string>;
 let roomId: string;
 let key: string;
 let ids: string[];
 
-async function setup(make: () => Backend, n = 5) {
-  ({ svc, dump } = make());
+async function setup(make: () => Backend | Promise<Backend>, n = 5) {
+  ({ svc, dump } = await make());
   ({ roomId, organiserKey: key } = await svc.createRoom({ title: 'Test', exchangeDate: '2026-12-24', budgetCap: 25 }));
   let snap = await svc.getRoom(roomId, key);
   for (let i = 0; i < n; i++) snap = await svc.addParticipant(roomId, key, { name: `Person ${i}` });
@@ -89,7 +107,7 @@ describe('service', () => {
     expect(links).toHaveLength(5);
 
     // infeasible room: 2 people who are mutually excluded
-    const s2 = make().svc;
+    const s2 = (await make()).svc;
     const r = await s2.createRoom({ title: 'T', exchangeDate: '2026-12-24', budgetCap: 10 });
     await s2.addParticipant(r.roomId, r.organiserKey, { name: 'A' });
     let sn = await s2.addParticipant(r.roomId, r.organiserKey, { name: 'B' });
@@ -141,7 +159,7 @@ describe('reveal privacy', () => {
     const s0 = await setup(make, 4);
     const s = await svc.draw(roomId, key, { expectedVersion: s0.room.version });
     const { links } = await svc.lock(roomId, key, { expectedVersion: s.room.version });
-    const raw = dump();
+    const raw = await dump();
     for (const l of links) {
       expect(raw).not.toContain(l.token);
       expect(raw).toContain(await sha256Hex(l.token));
@@ -202,7 +220,7 @@ describe('dropout through the service', () => {
   });
 
   it('infeasible repair persists nothing but an audit entry', async () => {
-    ({ svc, dump } = make());
+    ({ svc, dump } = await make());
     const r = await svc.createRoom({ title: 'T', exchangeDate: '2026-12-24', budgetCap: 10 });
     let sn = await svc.getRoom(r.roomId, r.organiserKey);
     for (const n of ['A', 'B', 'C']) sn = await svc.addParticipant(r.roomId, r.organiserKey, { name: n });
